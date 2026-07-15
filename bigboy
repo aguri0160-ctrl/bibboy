@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Private Izakaya Finder</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Noto Sans JP', sans-serif; background-color: #0a0a0a; color: #e5e5e5; }
+    .glass-card { background: rgba(255, 255, 255, 0.05); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 16px; }
+    #toast { transition: opacity 0.3s ease-in-out; }
+    .hidden-screen { display: none !important; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-4">
+
+  <!-- APIキー入力画面 -->
+  <div id="key-screen" class="w-full max-w-md mt-20 flex flex-col items-center">
+    <h1 class="text-2xl font-bold mb-2 tracking-wider">はじめに、鍵を灯す</h1>
+    <p class="text-xs text-gray-400 mb-8 text-center leading-relaxed">
+      このアプリを使うにはホットペッパーグルメAPIキーが必要です。<br>
+      入力した内容は端末内にのみ安全に保存されます。
+    </p>
+    <input type="text" id="api-key-input" placeholder="APIキーを貼り付け" class="w-full p-4 mb-4 bg-black border border-gray-700 rounded-xl text-white focus:outline-none focus:border-gray-400">
+    <button onclick="saveKeyAndStart()" class="w-full p-4 bg-white text-black font-bold rounded-xl shadow-lg hover:bg-gray-200 transition">保存してはじめる</button>
+  </div>
+
+  <!-- メイン検索画面 -->
+  <div id="main-screen" class="w-full max-w-md hidden-screen flex flex-col">
+    <h2 class="text-xl font-bold mb-6 mt-4 tracking-widest text-center">IZAKAYA FINDER</h2>
+    
+    <div class="flex gap-2 mb-4">
+      <input type="text" id="search-keyword" placeholder="駅名やエリアを入力" class="flex-1 p-3 bg-black border border-gray-700 rounded-xl text-white focus:outline-none focus:border-gray-400">
+      <button onclick="searchIzakaya()" class="p-3 bg-white text-black font-bold rounded-xl">検索</button>
+    </div>
+    
+    <div class="flex gap-2 mb-6">
+      <button onclick="getLocationAndSearch()" class="flex-1 p-3 bg-gray-800 border border-gray-700 text-sm font-bold rounded-xl">現在地から探す</button>
+      <button onclick="showDummyData()" class="flex-1 p-3 bg-indigo-900 border border-indigo-700 text-white text-sm font-bold rounded-xl">テスト検索(ダミー)</button>
+    </div>
+
+    <!-- 検索結果表示エリア -->
+    <div id="results" class="flex flex-col gap-4 pb-10"></div>
+  </div>
+
+  <!-- Toast通知 -->
+  <div id="toast" class="fixed bottom-10 bg-red-900 text-white px-6 py-3 rounded-full shadow-2xl opacity-0 pointer-events-none text-sm font-bold z-50"></div>
+
+  <script>
+    // --- 画面切り替えロジック ---
+    window.onload = () => {
+      if (localStorage.getItem('hotpepper_api_key')) {
+        document.getElementById('key-screen').classList.add('hidden-screen');
+        document.getElementById('main-screen').classList.remove('hidden-screen');
+      }
+    };
+
+    function saveKeyAndStart() {
+      const key = document.getElementById('api-key-input').value.trim();
+      if (!key) return showToast('APIキーを入力してください');
+      localStorage.setItem('hotpepper_api_key', key);
+      document.getElementById('key-screen').classList.add('hidden-screen');
+      document.getElementById('main-screen').classList.remove('hidden-screen');
+      showToast('鍵を保存しました', true);
+    }
+
+    // --- 通知ロジック ---
+    function showToast(msg, isSuccess = false) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.className = `fixed bottom-10 px-6 py-3 rounded-full shadow-2xl z-50 text-sm font-bold transition-opacity duration-300 ${isSuccess ? 'bg-green-800 text-white' : 'bg-red-900 text-white'}`;
+      toast.style.opacity = '1';
+      setTimeout(() => toast.style.opacity = '0', 4000);
+    }
+
+    // --- ダミーデータ（テスト検索） ---
+    function showDummyData() {
+      const dummyHtml = `
+        <div class="glass-card p-4 flex gap-4">
+          <div class="w-24 h-24 bg-gray-700 rounded-lg flex-shrink-0 bg-cover bg-center" style="background-image: url('https://via.placeholder.com/150/333333/FFFFFF?text=Izakaya');"></div>
+          <div class="flex flex-col justify-between flex-1">
+            <div>
+              <h3 class="font-bold text-lg leading-tight mb-1">【テスト】個室居酒屋 幻-MABOROSHI-</h3>
+              <p class="text-xs text-gray-400">東京駅 徒歩1分 / 予算: 4000円</p>
+            </div>
+            <button class="w-full mt-2 py-2 bg-red-600 text-white text-xs font-bold rounded-lg tracking-widest">ネット予約する</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('results').innerHTML = dummyHtml + dummyHtml; // 2件表示
+      showToast('ダミーデータを表示しました', true);
+    }
+
+    // --- 本番検索ロジック (allorigins + HTTPS) ---
+    async function searchIzakaya(lat = null, lng = null) {
+      const key = localStorage.getItem('hotpepper_api_key');
+      const keyword = document.getElementById('search-keyword').value.trim();
+      
+      if (!lat && !keyword) return showToast('駅名を入力するか、現在地ボタンを押してください');
+      document.getElementById('results').innerHTML = '<p class="text-center text-gray-500 my-10 animate-pulse">検索中...</p>';
+
+      try {
+        let apiUrl = `https://webservice.recruit.co.jp/hotpepper/gourmet/v1/?key=${key}&format=json&count=10`;
+        if (lat) apiUrl += `&lat=${lat}&lng=${lng}`;
+        if (keyword) apiUrl += `&keyword=${encodeURIComponent(keyword)}`;
+
+        // allorigins経由でリクエスト
+        const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(apiUrl)}`;
+        const response = await fetch(proxyUrl);
+        if (!response.ok) throw new Error('通信エラー');
+        
+        const data = await response.json();
+        const parsedData = JSON.parse(data.contents); // 文字列をJSONにパース
+
+        if (parsedData.results.error) throw new Error(parsedData.results.error[0].message);
+        const shops = parsedData.results.shop;
+        
+        if (!shops || shops.length === 0) {
+          document.getElementById('results').innerHTML = '<p class="text-center text-gray-500 my-10">見つかりませんでした。</p>';
+          return;
+        }
+
+        renderShops(shops);
+      } catch (error) {
+        document.getElementById('results').innerHTML = '';
+        showToast('エラー: ' + error.message);
+      }
+    }
+
+    // --- GPSロジック（iOS対応） ---
+    function getLocationAndSearch() {
+      if (!navigator.geolocation || window.location.protocol !== 'https:') {
+        return showToast('ネット上(HTTPS)に公開しないとiPhoneのGPSは作動しません');
+      }
+      
+      showToast('位置情報を取得中...', true);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => searchIzakaya(pos.coords.latitude, pos.coords.longitude),
+        (err) => showToast('GPSが拒否されたか、ブロックされました')
+      );
+    }
+
+    // --- 描画ロジック ---
+    function renderShops(shops) {
+      const html = shops.map(shop => `
+        <div class="glass-card p-4 flex gap-4 mb-4">
+          <div class="w-24 h-24 bg-gray-800 rounded-lg flex-shrink-0 bg-cover bg-center" style="background-image: url('${shop.photo.mobile.l}');"></div>
+          <div class="flex flex-col justify-between flex-1">
+            <div>
+              <h3 class="font-bold text-base leading-tight mb-1">${shop.name}</h3>
+              <p class="text-xs text-gray-400 line-clamp-1">${shop.access}</p>
+              <p class="text-xs text-yellow-500 mt-1">${shop.budget.name}</p>
+            </div>
+            <a href="${shop.urls.pc}" target="_blank" class="block w-full mt-2 py-2 bg-red-700 text-white text-center text-xs font-bold rounded-lg tracking-widest hover:bg-red-600 transition">予約ページへ</a>
+          </div>
+        </div>
+      `).join('');
+      document.getElementById('results').innerHTML = html;
+    }
+  </script>
+</body>
+</html>
